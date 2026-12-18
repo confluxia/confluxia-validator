@@ -6,7 +6,7 @@ from pathlib import Path
 
 import bittensor as bt
 
-from .api import CHAIN, NETUID, NETWORK, Error
+from .api import CHAIN, HOTKEY, NETUID, NETWORK, WALLET, WALLET_PATH, Error
 from .validator import run
 
 
@@ -19,9 +19,12 @@ def name(value):
 def parser():
     cli = argparse.ArgumentParser(
         prog="confluxia-validator", description=f"Commit SN{NETUID} weights once per epoch · Bittensor {NETWORK} ({CHAIN})")
-    cli.add_argument("--wallet", type=name, default="validator", help="Bittensor wallet (default: %(default)s)")
-    cli.add_argument("--hotkey", type=name, default="default", help="Hotkey name (default: %(default)s)")
-    cli.add_argument("--wallet-path", default="~/.bittensor/wallets", help="Wallet directory (default: %(default)s)")
+    cli.add_argument("--wallet", type=name, default=WALLET,
+                     help="Bittensor wallet (coldkey) name (default: %(default)s, or CONFLUXIA_WALLET)")
+    cli.add_argument("--hotkey", type=name, default=HOTKEY,
+                     help="Hotkey name (default: %(default)s, or CONFLUXIA_HOTKEY)")
+    cli.add_argument("--wallet-path", default=WALLET_PATH,
+                     help="Wallet directory (default: %(default)s, or CONFLUXIA_WALLET_PATH)")
     cli.add_argument("--dry-run", action="store_true", help="Show the weights once without committing them")
     cli.add_argument("--once", action="store_true", help="Commit for the current epoch, then stop")
     return cli
@@ -30,11 +33,17 @@ def parser():
 def main():
     args = parser().parse_args()
     try:
-        wallet = bt.Wallet(name=args.wallet, hotkey=args.hotkey, path=str(Path(args.wallet_path).expanduser()))
+        path = Path(args.wallet_path).expanduser()
+        where = f"hotkey '{args.hotkey}' of wallet '{args.wallet}' in {path}"
+        if not (path / args.wallet / "hotkeys" / args.hotkey).is_file():
+            raise Error(f"Cannot find {where}. The defaults are wallet '{WALLET}' and hotkey '{HOTKEY}'. "
+                        "Pass --wallet and --hotkey, or set CONFLUXIA_WALLET and CONFLUXIA_HOTKEY in the "
+                        "environment or in .env. `btcli wallet list` shows your wallets.")
+        wallet = bt.Wallet(name=args.wallet, hotkey=args.hotkey, path=str(path))
         try:
             wallet.hotkey
         except (ValueError, OSError, RuntimeError) as exc:
-            raise Error("Cannot open the selected hotkey. Check --wallet and --hotkey.") from exc
+            raise Error(f"Cannot read {where} ({type(exc).__name__}). Check the file's permissions and format.") from exc
         run(wallet, args.dry_run, args.once)
     except KeyboardInterrupt:
         print("Stopped.", file=sys.stderr)

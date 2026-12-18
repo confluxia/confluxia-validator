@@ -36,6 +36,17 @@ RestartSec=30
 WantedBy=multi-user.target
 ```
 
+## Wallet settings
+
+Set `CONFLUXIA_WALLET` (the wallet, or coldkey, name), `CONFLUXIA_HOTKEY` and optionally `CONFLUXIA_WALLET_PATH` in the environment or in `.env` in the directory where you run the command. They become the defaults of `--wallet`, `--hotkey` and `--wallet-path`, and an option on the command line still wins. Use names only, never keys. Without them the validator uses wallet `validator` and hotkey `default`.
+
+```
+CONFLUXIA_WALLET=confluxia-test
+CONFLUXIA_HOTKEY=validator
+```
+
+With these set, `confluxia-validator` needs no options. It runs until you stop it. About once a minute it checks the chain, and when a new epoch has started it fetches the weights of the epoch that just ended from the API and commits them. That happens once per epoch, also after a restart.
+
 ## Network settings
 
 Set `CONFLUXIA_CHAIN_ID` and `CONFLUXIA_NETUID` in the environment or in `.env` in the directory where you run the command. See [.env.example](.env.example). They default to `945` and `727`. Chain `964` selects Bittensor mainnet.

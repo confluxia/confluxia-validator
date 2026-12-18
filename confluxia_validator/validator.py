@@ -84,7 +84,12 @@ def run(wallet, dry_run=False, once=False):
     done = None
     while True:
         try:
-            done = step(wallet, done=done)
+            handled = step(wallet, done=done)
+            if handled != done:
+                # Each new epoch is picked up within a minute of starting: the API's weights for the epoch that
+                # just ended are fetched and committed once. Everything in between is waiting.
+                log(f'Epoch {handled} is done. Waiting for the next epoch.')
+            done = handled
         except Exception as exc:
             # Weights already on chain stay active. Keep running through API and network outages.
             log(f'{exc if isinstance(exc, Error) else f"{type(exc).__name__}: {exc}"} Retrying in {POLL_SECONDS}s.')
