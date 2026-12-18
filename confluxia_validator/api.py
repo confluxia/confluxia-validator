@@ -50,6 +50,15 @@ def post(path, body):
         raise Error(f"API request failed (HTTP {exc.code}).") from None
 
 
+def relay_state():
+    """Whether the admin has switched relaying off. None if the API does not say."""
+    try:
+        with urlopen(ORIGIN + "/api/v1/relay", timeout=30) as response:
+            return json.load(response).get("open")
+    except (HTTPError, OSError, ValueError):
+        return None
+
+
 def fetch_weights(key):
     """Weights for the latest finished epoch. The API only answers a challenge signed by a validator hotkey."""
     challenge = post("auth/challenge", {"hotkey": key.ss58_address, "purpose": "validator_weights"})

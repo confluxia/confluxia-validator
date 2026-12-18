@@ -21,7 +21,7 @@ confluxia-validator --wallet validator --hotkey default
 
 The hotkey must be registered with a validator permit, and the backend must accept it through `VALIDATOR_HOTKEYS` or `VALIDATOR_PERMIT_ACCESS`. `--dry-run` shows the weights without committing them. `--once` commits for the current epoch and stops.
 
-Without those options the command keeps running. Every minute it checks for a new epoch, fetches that epoch's weights from the API, maps the hotkeys to UIDs from its own chain read and commits them. The SDK handles commit-reveal. It commits once per epoch, also after a restart, and retries after an outage. Weights that are already on chain stay active meanwhile. The validator trusts the API's amounts.
+Without those options the command keeps running. Every minute it checks for a new epoch, fetches that epoch's weights from the API, maps the hotkeys to UIDs from its own chain read and commits them. The SDK handles commit-reveal. It commits once per epoch, also after a restart, and retries after an outage. Weights that are already on chain stay active meanwhile. The validator trusts the API's amounts. Weights pay each miner for the finished epoch: gas of its linked wallets' deposits and withdrawals (times the admin's 100–200% percentage), plus relaying. It logs when the admin has switched relaying off, but still commits the API's weights.
 
 Run it under a process manager. For example, with systemd:
 

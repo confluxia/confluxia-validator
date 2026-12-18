@@ -12,7 +12,7 @@ UIDS = {'owner': 0, 'validator': 1, 'miner': 4}
 
 
 def answer(**changes):
-    return dict(chain_id=945, netuid=727, epoch_block=EPOCH, owner_hotkey='owner', miner_emission_24h_wei='100',
+    return dict(chain_id=945, netuid=727, epoch_block=EPOCH, owner_hotkey='owner', miner_emission_epoch_wei='100', epoch_blocks=360,
                 weights=[dict(hotkey='gone', weight=0.05), dict(hotkey='miner', weight=0.25),
                          dict(hotkey='owner', weight=0.7)]) | changes
 
@@ -25,6 +25,7 @@ class TestValidator(unittest.TestCase):
         neurons = [self.me] + [SimpleNamespace(hotkey=h, uid=u) for h, u in UIDS.items() if h != 'validator']
         subtensor = patch('confluxia_validator.validator.bt.Subtensor').start()
         self.auth = patch('confluxia_validator.validator.fetch_weights', return_value=answer()).start()
+        patch('confluxia_validator.validator.relay_state', return_value=False).start()
         self.addCleanup(patch.stopall)
         self.client = subtensor.return_value.__enter__.return_value
         chain = self.client.at.return_value

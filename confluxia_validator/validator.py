@@ -4,7 +4,7 @@ import time
 
 import bittensor as bt
 
-from .api import CHAIN, NETUID, NETWORK, Error, fetch_weights
+from .api import CHAIN, NETUID, NETWORK, Error, fetch_weights, relay_state
 
 POLL_SECONDS = 60
 
@@ -59,7 +59,9 @@ def step(wallet, dry_run=False, done=None):
         data = fetch_weights(wallet.hotkey)
         weights = to_uids(data, epoch, {n.hotkey: n.uid for n in neurons})
         names = {n.uid: n.hotkey for n in neurons}
-        log(f"Epoch {epoch}: miner emission {tao(data['miner_emission_24h_wei'])} TAO per day")
+        log(f"Epoch {epoch}: miner emission {tao(data['miner_emission_epoch_wei'])} TAO for {data['epoch_blocks']} blocks")
+        if relay_state() is False:
+            log('Relaying is switched off by the admin. Relay rewards only cover relays finalized earlier.')
         for uid, weight in sorted(weights.items(), key=lambda item: -item[1]):
             owner = ' · owner, burned by the chain' if names[uid] == data['owner_hotkey'] else ''
             print(f'  UID {uid:>3}  {weight:>8.3%}  {names[uid]}{owner}', flush=True)
