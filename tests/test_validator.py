@@ -5,16 +5,20 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from confluxia_validator.api import Error
-from confluxia_validator.validator import run, step, to_uids
+from confluxia_validator.validator import calculate, check, check_inputs, run, step, to_uids
 
 EPOCH = 1000
 UIDS = {'owner': 0, 'validator': 1, 'miner': 4}
 
 
 def answer(**changes):
-    return dict(chain_id=945, netuid=727, epoch_block=EPOCH, owner_hotkey='owner', miner_emission_epoch_wei='100', epoch_blocks=360,
-                weights=[dict(hotkey='gone', weight=0.05), dict(hotkey='miner', weight=0.25),
-                         dict(hotkey='owner', weight=0.7)]) | changes
+    """Inputs where 25 of fees are shared and the miner is the only registered one with a score."""
+    return dict(chain_id=945, netuid=727, epoch_block=EPOCH, owner_hotkey='owner', miner_emission_epoch_wei='100',
+                epoch_blocks=360, fee_percent=150, relay_percent=120, full_stake_wei='100', alpha_price_wei='0',
+                registered=['owner', 'miner', 'validator'], links={'0xa': 'miner', '0xb': 'gone'},
+                traffic=[dict(tx='0x1', wallet='0xa', gas_wei='10'), dict(tx='0x2', wallet='0xb', gas_wei='5')],
+                fees=[dict(tx='0x1', wallet='0xa', fee_wei='10')], relays=[],
+                protocol_fees=[dict(tx='0x1', fee_wei='10'), dict(tx='0x3', fee_wei='15')]) | changes
 
 
 class TestValidator(unittest.TestCase):
@@ -24,7 +28,7 @@ class TestValidator(unittest.TestCase):
         self.me = SimpleNamespace(hotkey='validator', uid=1, validator_permit=True, last_update=900)
         neurons = [self.me] + [SimpleNamespace(hotkey=h, uid=u) for h, u in UIDS.items() if h != 'validator']
         subtensor = patch('confluxia_validator.validator.bt.Subtensor').start()
-        self.auth = patch('confluxia_validator.validator.fetch_weights', return_value=answer()).start()
+        self.auth = patch('confluxia_validator.validator.fetch_inputs', return_value=answer()).start()
         patch('confluxia_validator.validator.relay_state', return_value=False).start()
         self.addCleanup(patch.stopall)
         self.client = subtensor.return_value.__enter__.return_value
@@ -35,17 +39,21 @@ class TestValidator(unittest.TestCase):
         output.__enter__()
         self.addCleanup(output.__exit__, None, None, None)
 
-    def test_weights_of_departed_miners_go_to_the_owner(self):
-        result = to_uids(answer(), EPOCH, UIDS)
-        self.assertEqual(result.keys(), {0, 4})
-        self.assertAlmostEqual(result[0], 0.75)
+    def test_weights_are_calculated_from_the_inputs(self):
+        scores, weights = calculate(answer(), set(UIDS))
+        self.assertEqual(scores['miner']['owed_wei'], 25)
+        self.assertEqual(weights, {'miner': 0.25, 'owner': 0.75})
+        self.assertEqual(to_uids({'gone': 0.05, 'miner': 0.25, 'owner': 0.7}, 'owner', UIDS), {0: 0.75, 4: 0.25})
 
-    def test_bad_answers_are_rejected(self):
-        for changes in (dict(netuid=1), dict(epoch_block=EPOCH - 360), dict(owner_hotkey='gone'), dict(weights=[]),
-                        dict(weights=[dict(hotkey='miner', weight=float('nan'))]),
-                        dict(weights=[dict(hotkey='miner', weight=2), dict(hotkey='owner', weight=-1)])):
+    def test_bad_inputs_are_rejected(self):
+        for changes in (dict(netuid=1), dict(epoch_block=EPOCH - 360), dict(owner_hotkey='gone'), dict(fee_percent=900)):
             with self.subTest(changes), self.assertRaises(Error):
-                to_uids(answer(**changes), EPOCH, UIDS)
+                check_inputs(answer(**changes), EPOCH)
+                calculate(answer(**changes), set(UIDS))
+
+    def test_check_needs_no_wallet(self):
+        check(transactions=True)
+        self.client.execute.assert_not_called()
 
     def test_commits_once_per_epoch(self):
         self.assertEqual(step(self.wallet), EPOCH)

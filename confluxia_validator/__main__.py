@@ -7,7 +7,7 @@ from pathlib import Path
 import bittensor as bt
 
 from .api import CHAIN, HOTKEY, NETUID, NETWORK, WALLET, WALLET_PATH, Error
-from .validator import run
+from .validator import check, run
 
 
 def name(value):
@@ -27,12 +27,19 @@ def parser():
                      help="Wallet directory (default: %(default)s, or CONFLUXIA_WALLET_PATH)")
     cli.add_argument("--dry-run", action="store_true", help="Show the weights once without committing them")
     cli.add_argument("--once", action="store_true", help="Commit for the current epoch, then stop")
+    cli.add_argument("--check", action="store_true",
+                     help="Recalculate the last finished epoch from public data. Needs no wallet.")
+    cli.add_argument("--epoch-block", type=int, help="With --check: an earlier epoch's closing block")
+    cli.add_argument("--transactions", action="store_true", help="With --check: list every scored transaction")
     return cli
 
 
 def main():
     args = parser().parse_args()
     try:
+        if args.check:
+            check(args.epoch_block, args.transactions)
+            return 0
         path = Path(args.wallet_path).expanduser()
         where = f"hotkey '{args.hotkey}' of wallet '{args.wallet}' in {path}"
         if not (path / args.wallet / "hotkeys" / args.hotkey).is_file():

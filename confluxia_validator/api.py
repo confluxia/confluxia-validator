@@ -1,13 +1,10 @@
-"""Settings and signed requests to the Confluxia API."""
+"""Settings and requests to the Confluxia API."""
 import json
 import os
 import re
-import time
-from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
-from uuid import UUID
+from urllib.request import urlopen
 
 ORIGIN = "https://app.confluxia.io"
 NETWORKS = {945: "test", 964: "finney"}
@@ -58,18 +55,6 @@ class Error(Exception):
     pass
 
 
-def post(path, body):
-    request = Request(ORIGIN + "/api/v1/" + path, data=json.dumps(body).encode(),
-                      headers={"Content-Type": "application/json"})
-    try:
-        with urlopen(request, timeout=30) as response:
-            return json.load(response)
-    except HTTPError as exc:
-        if exc.code == 403:
-            raise Error("The API does not accept this hotkey as a validator.") from None
-        raise Error(f"API request failed (HTTP {exc.code}).") from None
-
-
 def relay_state():
     """Whether the admin has switched relaying off. None if the API does not say."""
     try:
@@ -79,19 +64,11 @@ def relay_state():
         return None
 
 
-def fetch_weights(key):
-    """Weights for the latest finished epoch. The API only answers a challenge signed by a validator hotkey."""
-    challenge = post("auth/challenge", {"hotkey": key.ss58_address, "purpose": "validator_weights"})
-    nonce = str(UUID(challenge["challenge_id"]))
-    expires = int(datetime.fromisoformat(challenge["expires_at"]).timestamp())
-    expected = "\n".join((
-        "Confluxia authentication v1", f"Audience: {ORIGIN}", f"Chain ID: {CHAIN}",
-        "Action: validator_weights", f"Hotkey: {key.ss58_address}", "EVM address: -",
-        f"Nonce: {nonce}", f"Expires at: {expires}",
-    ))
-    if challenge["message"] != expected or not time.time() < expires <= time.time() + 330:
-        raise Error("Unexpected or expired authentication challenge. Check the system clock.")
-    signature = key.sign(expected.encode())
-    if len(signature) != 64:
-        raise Error("The API requires an sr25519 hotkey.")
-    return post("validators/weights", {"challenge_id": nonce, "hotkey_signature": "0x" + bytes(signature).hex()})
+def fetch_inputs(epoch_block=None):
+    """The public inputs of the latest finished epoch, or of an earlier one. No key is needed."""
+    query = "" if epoch_block is None else f"?epoch_block={int(epoch_block)}"
+    try:
+        with urlopen(ORIGIN + "/api/v1/rewards/epoch" + query, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        raise Error(f"API request failed (HTTP {exc.code}).") from None

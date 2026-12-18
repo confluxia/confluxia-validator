@@ -1,10 +1,11 @@
-"""Validator: once per epoch, fetch the finished epoch's weights from the API and commit them on chain."""
+"""Validator: once per epoch, calculate the finished epoch's weights from its public inputs and commit them on chain."""
 import math
 import time
 
 import bittensor as bt
 
-from .api import CHAIN, NETUID, NETWORK, Error, fetch_weights, relay_state
+from .api import CHAIN, NETUID, NETWORK, Error, fetch_inputs, relay_state
+from .scoring import allocate, fee_pot, score
 
 POLL_SECONDS = 60
 
@@ -17,23 +18,65 @@ def tao(wei):
     return f'{int(wei) / 10**18:.6f}'
 
 
-def to_uids(data, epoch, uids):
-    """Check the API's answer and map its hotkeys to UIDs. The owner takes the weight of hotkeys that left."""
+def check_inputs(data, epoch=None):
     if (data['chain_id'], data['netuid']) != (CHAIN, NETUID):
-        raise Error('The API returned weights for another subnet.')
-    if data['epoch_block'] != epoch:
-        raise Error(f"The API has weights for epoch {data['epoch_block']}, but the chain is at {epoch}.")
-    if data['owner_hotkey'] not in uids:
+        raise Error('The API returned inputs for another subnet.')
+    if epoch is not None and data['epoch_block'] != epoch:
+        raise Error(f"The API has inputs for epoch {data['epoch_block']}, but the chain is at {epoch}.")
+
+
+def calculate(data, registered):
+    """Scores and weights per hotkey, calculated here from the epoch's inputs."""
+    if data['owner_hotkey'] not in registered:
         raise Error('The subnet owner hotkey is not registered.')
+    if not 100 <= data['fee_percent'] <= 200:
+        raise Error('The fee rate is outside 100 to 200 percent.')
+    scores = score(data)
+    weights = allocate({k: row['owed_wei'] for k, row in scores.items()}, registered,
+                       data['owner_hotkey'], int(data['miner_emission_epoch_wei']), fee_pot(data))
+    return scores, weights
+
+
+def report(data, scores, weights):
+    """Print each miner's score, its share of the fees and the weight that pays it."""
+    log(f"Epoch block {data['epoch_block']}: miner emission {tao(data['miner_emission_epoch_wei'])} TAO "
+        f"for {data['epoch_blocks']} blocks, protocol fees {tao(fee_pot(data))} TAO, fee rate {data['fee_percent']}%")
+    empty = dict.fromkeys(('gas_reward_wei', 'fee_reward_wei', 'relay_reward_wei', 'owed_wei'), 0)
+    # A miner with a score is listed even when there are no fees to pay it.
+    listed = {**dict.fromkeys(scores, 0), **weights}
+    for hotkey, weight in sorted(listed.items(), key=lambda item: -item[1]):
+        row = scores.get(hotkey, empty)
+        owner = ' · owner, burned by the chain' if hotkey == data['owner_hotkey'] else ''
+        print(f"  {weight:>8.3%}  {hotkey}  gas {tao(row['gas_reward_wei'])} + fee {tao(row['fee_reward_wei'])}"
+              f" + relay {tao(row['relay_reward_wei'])} = score {tao(row['owed_wei'])}, "
+              f"gets {tao(weight * int(data['miner_emission_epoch_wei']))} TAO{owner}",
+              flush=True)
+
+
+def check(epoch_block=None, transactions=False):
+    """Recalculate an epoch from its public inputs. Needs no wallet and no chain access."""
+    data = fetch_inputs(epoch_block)
+    check_inputs(data, epoch_block)
+    scores, weights = calculate(data, set(data['registered']))
+    report(data, scores, weights)
+    if transactions:
+        links = data['links']
+        for tx in data['traffic']:
+            print(f"  gas    {tx['tx']}  {tx['wallet']}  {links.get(tx['wallet'])}  {tao(tx['gas_wei'])} TAO")
+        for tx in data['fees']:
+            print(f"  fee    {tx['tx']}  {tx['wallet']}  {links.get(tx['wallet'])}  {tao(tx['fee_wei'])} TAO")
+        for tx in data.get('protocol_fees', []):
+            print(f"  total  {tx['tx']}  protocol fee {tao(tx['fee_wei'])} TAO")
+        for tx in data['relays']:
+            print(f"  relay  {tx['tx']}  {tx['operator']}  {tx['hotkey']}  {tao(tx['gas_wei'])} TAO")
+
+
+def to_uids(weights, owner, uids):
+    """Map hotkeys to UIDs. The owner takes the weight of hotkeys that left."""
     result = {}
-    for row in data['weights']:
-        weight = float(row['weight'])
-        if not math.isfinite(weight) or weight < 0:
-            raise Error('The API returned an invalid weight.')
-        uid = uids.get(row['hotkey'], uids[data['owner_hotkey']])
+    for hotkey, weight in weights.items():
+        uid = uids.get(hotkey, uids[owner])
         result[uid] = result.get(uid, 0) + weight
-    if not math.isclose(sum(result.values()), 1, abs_tol=1e-6):
-        raise Error('The API returned weights that do not add up to 1.')
     return result
 
 
@@ -56,18 +99,15 @@ def step(wallet, dry_run=False, done=None):
             if me.last_update > epoch:
                 log(f'Epoch {epoch}: weights were already committed at block {me.last_update}.')
                 return epoch
-        data = fetch_weights(wallet.hotkey)
-        weights = to_uids(data, epoch, {n.hotkey: n.uid for n in neurons})
-        names = {n.uid: n.hotkey for n in neurons}
-        if 'miner_emission_epoch_wei' in data:
-            log(f"Epoch {epoch}: miner emission {tao(data['miner_emission_epoch_wei'])} TAO for {data['epoch_blocks']} blocks")
-        else:
-            log(f"Epoch {epoch}: miner emission {tao(data.get('miner_emission_24h_wei', 0))} TAO per day")
+        data = fetch_inputs()
+        check_inputs(data, epoch)
+        uids = {n.hotkey: n.uid for n in neurons}
+        # The chain's own registrations decide who can be paid, not the API's list.
+        scores, by_hotkey = calculate(data, set(uids))
         if relay_state() is False:
             log('Relaying is switched off by the admin. Relay rewards only cover relays finalized earlier.')
-        for uid, weight in sorted(weights.items(), key=lambda item: -item[1]):
-            owner = ' · owner, burned by the chain' if names[uid] == data['owner_hotkey'] else ''
-            print(f'  UID {uid:>3}  {weight:>8.3%}  {names[uid]}{owner}', flush=True)
+        report(data, scores, by_hotkey)
+        weights = to_uids(by_hotkey, data['owner_hotkey'], uids)
         if dry_run:
             log('Dry run. Nothing was committed.')
             return epoch
