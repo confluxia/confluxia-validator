@@ -1,4 +1,4 @@
-"""Validator: once per epoch, calculate the finished epoch's weights from its public inputs and commit them on chain."""
+"""Validator: once per epoch, calculate the finished epoch's weights from its inputs and commit them on chain."""
 import math
 import time
 
@@ -53,9 +53,9 @@ def report(data, scores, weights):
               flush=True)
 
 
-def check(epoch_block=None, transactions=False):
-    """Recalculate an epoch from its public inputs. Needs no wallet and no chain access."""
-    data = fetch_inputs(epoch_block)
+def check(wallet, epoch_block=None, transactions=False):
+    """Recalculate an epoch from its inputs. Needs a validator hotkey, but no chain access."""
+    data = fetch_inputs(wallet.hotkey, epoch_block)
     check_inputs(data, epoch_block)
     scores, weights = calculate(data, set(data['registered']))
     report(data, scores, weights)
@@ -99,7 +99,7 @@ def step(wallet, dry_run=False, done=None):
             if me.last_update > epoch:
                 log(f'Epoch {epoch}: weights were already committed at block {me.last_update}.')
                 return epoch
-        data = fetch_inputs()
+        data = fetch_inputs(wallet.hotkey)
         check_inputs(data, epoch)
         uids = {n.hotkey: n.uid for n in neurons}
         # The chain's own registrations decide who can be paid, not the API's list.

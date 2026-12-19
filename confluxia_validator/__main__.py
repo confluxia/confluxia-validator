@@ -28,7 +28,7 @@ def parser():
     cli.add_argument("--dry-run", action="store_true", help="Show the weights once without committing them")
     cli.add_argument("--once", action="store_true", help="Commit for the current epoch, then stop")
     cli.add_argument("--check", action="store_true",
-                     help="Recalculate the last finished epoch from public data. Needs no wallet.")
+                     help="Recalculate the last finished epoch without committing. Needs a validator hotkey.")
     cli.add_argument("--epoch-block", type=int, help="With --check: an earlier epoch's closing block")
     cli.add_argument("--transactions", action="store_true", help="With --check: list every scored transaction")
     return cli
@@ -37,9 +37,6 @@ def parser():
 def main():
     args = parser().parse_args()
     try:
-        if args.check:
-            check(args.epoch_block, args.transactions)
-            return 0
         path = Path(args.wallet_path).expanduser()
         where = f"hotkey '{args.hotkey}' of wallet '{args.wallet}' in {path}"
         if not (path / args.wallet / "hotkeys" / args.hotkey).is_file():
@@ -51,6 +48,9 @@ def main():
             wallet.hotkey
         except (ValueError, OSError, RuntimeError) as exc:
             raise Error(f"Cannot read {where} ({type(exc).__name__}). Check the file's permissions and format.") from exc
+        if args.check:
+            check(wallet, args.epoch_block, args.transactions)
+            return 0
         run(wallet, args.dry_run, args.once)
     except KeyboardInterrupt:
         print("Stopped.", file=sys.stderr)

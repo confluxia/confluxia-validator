@@ -51,8 +51,9 @@ class TestValidator(unittest.TestCase):
                 check_inputs(answer(**changes), EPOCH)
                 calculate(answer(**changes), set(UIDS))
 
-    def test_check_needs_no_wallet(self):
-        check(transactions=True)
+    def test_check_commits_nothing(self):
+        check(self.wallet, transactions=True)
+        self.auth.assert_called_once_with(self.wallet.hotkey, None)
         self.client.execute.assert_not_called()
 
     def test_commits_once_per_epoch(self):

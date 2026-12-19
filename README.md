@@ -1,10 +1,10 @@
 # Confluxia validator
 
-Commits the Confluxia subnet's miner weights once per epoch. The validator calculates the weights itself from each epoch's public inputs. The formula is in [scoring.py](confluxia_validator/scoring.py), and [Rewards](../backend/README.md#rewards) describes it.
+Commits the Confluxia subnet's miner weights once per epoch. The validator calculates the weights itself from each epoch's inputs. The formula is in [scoring.py](confluxia_validator/scoring.py), and [Rewards](../backend/README.md#rewards) describes it.
 
 ## Check the rewards
 
-Anyone can recalculate the last finished epoch. No wallet or registration is needed.
+A validator can recalculate the last finished epoch without committing anything. The hotkey signs the request, so the API must accept it as a validator. Add `--wallet` and `--hotkey` as under [Run](#run).
 
 ```sh
 confluxia-validator --check
@@ -12,7 +12,7 @@ confluxia-validator --check --transactions
 confluxia-validator --check --epoch-block 8687717
 ```
 
-It reads `GET /api/v1/rewards/epoch`: the linked wallets of every miner, the gas and fee of each scored transaction, the fee rate, the miner emission and the registered hotkeys. `--transactions` lists each transaction hash, so you can look it up on chain. The API supplies these inputs. The check proves that the formula was applied to them correctly, not that the API left nothing out.
+It reads `POST /api/v1/rewards/epoch`: the linked wallets of every miner, the gas and fee of each scored transaction, the fee rate, the miner emission and the registered hotkeys. `--transactions` lists each transaction hash, so you can look it up on chain. The API supplies these inputs. The check proves that the formula was applied to them correctly, not that the API left nothing out.
 
 ## Install
 
@@ -33,7 +33,7 @@ confluxia-validator --wallet validator --hotkey default
 
 The hotkey must be registered with a validator permit. `--dry-run` shows the weights without committing them. `--once` commits for the current epoch and stops.
 
-Without those options the command keeps running. Every minute it checks for a new epoch, fetches that epoch's inputs from the API, calculates the weights, maps the hotkeys to UIDs from its own chain read and commits them. The SDK handles commit-reveal. It commits once per epoch, also after a restart, and retries after an outage. Weights that are already on chain stay active meanwhile. Weights share all protocol fees of the finished epoch among miners by score: gas of linked wallets' deposits and withdrawals, plus their withdrawal fees times the admin's 100–200% rate, plus relaying. It logs when the admin has switched relaying off.
+Without those options the command keeps running. Every minute it checks for a new epoch, signs for that epoch's inputs from the API, calculates the weights, maps the hotkeys to UIDs from its own chain read and commits them. The SDK handles commit-reveal. It commits once per epoch, also after a restart, and retries after an outage. Weights that are already on chain stay active meanwhile. Weights share all protocol fees of the finished epoch among miners by score: gas of linked wallets' deposits and withdrawals, plus their withdrawal fees times the admin's 100–200% rate, plus relaying. It logs when the admin has switched relaying off.
 
 Run it under a process manager. For example, with systemd:
 
