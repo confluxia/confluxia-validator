@@ -1,6 +1,6 @@
 # Confluxia validator
 
-Commits the Confluxia subnet's miner weights once per epoch. The validator calculates the weights itself from each epoch's inputs. The formula is in [scoring.py](confluxia_validator/scoring.py), and [Rewards](../backend/README.md#rewards) describes it.
+Commits the Confluxia subnet's miner weights once per epoch. The validator calculates the weights itself from each epoch's inputs. The formula is in [scoring.py](confluxia_validator/scoring.py), and [Rewards](../../apps/backend/README.md#rewards) describes it.
 
 ## Check the rewards
 
