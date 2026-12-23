@@ -1,6 +1,12 @@
 # Confluxia validator
 
-Commits the Confluxia subnet's miner weights once per epoch. The validator calculates the weights itself from each epoch's inputs. The formula is in [scoring.py](confluxia_validator/scoring.py), and [Rewards](../../apps/backend/README.md#rewards) describes it.
+Commits the Confluxia subnet's miner weights once per epoch. The validator fetches each finished epoch's inputs from the Confluxia API and calculates the weights itself. The formula is in [scoring.py](confluxia_validator/scoring.py), an identical copy of the backend's, and [docs/rewards.md](../../docs/rewards.md) explains it.
+
+## What the weights pay
+
+For each epoch, every miner gets a score: the gas its linked wallets spent on pool deposits and withdrawals, plus the protocol fee of withdrawals to its linked wallets times the admin's 100–200% rate, plus its relay reward. Miners do not get their score. They share the epoch's protocol fees, paid by all users, in proportion to their scores, up to the epoch's miner emission. A miner's weight is its share divided by the miner emission. The subnet owner's hotkey gets the remaining weight, and Bittensor burns or recycles that part.
+
+Fees are small on testnet, so miners' weights are small and the owner's weight is close to 100%. That is intended.
 
 ## Check the rewards
 
@@ -12,7 +18,7 @@ confluxia-validator --check --transactions
 confluxia-validator --check --epoch-block 8687717
 ```
 
-It reads `POST /api/v1/rewards/epoch`: the linked wallets of every miner, the gas and fee of each scored transaction, the fee rate, the miner emission and the registered hotkeys. `--transactions` lists each transaction hash, so you can look it up on chain. The API supplies these inputs. The check proves that the formula was applied to them correctly, not that the API left nothing out.
+It reads `POST /api/v1/rewards/epoch`: the linked wallets of every miner, the gas and fee of each scored transaction, every protocol fee of the epoch, the relays, the fee rate, the alpha price, the miner emission and the registered hotkeys. `--transactions` lists each transaction hash, so you can look it up on chain. `--epoch-block` selects an earlier epoch by its closing block. The check proves that the formula was applied to the inputs correctly. It cannot prove that the API left nothing out.
 
 ## Install
 
@@ -31,16 +37,23 @@ confluxia-validator --wallet validator --hotkey default --dry-run
 confluxia-validator --wallet validator --hotkey default
 ```
 
-The hotkey must be registered with a validator permit. `--dry-run` shows the weights without committing them. `--once` commits for the current epoch and stops.
+The hotkey must be registered with a validator permit, and the API must accept it as a validator: listed in the backend's `VALIDATOR_HOTKEYS`, added by an admin, or any permit holder when the backend sets `VALIDATOR_PERMIT_ACCESS=true`. `--dry-run` shows the weights without committing them. `--once` commits for the current epoch and stops.
 
-Without those options the command keeps running. Every minute it checks for a new epoch, signs for that epoch's inputs from the API, calculates the weights, maps the hotkeys to UIDs from its own chain read and commits them. The SDK handles commit-reveal. It commits once per epoch, also after a restart, and retries after an outage. Weights that are already on chain stay active meanwhile. Weights share all protocol fees of the finished epoch among miners by score: gas of linked wallets' deposits and withdrawals, plus their withdrawal fees times the admin's 100–200% rate, plus relaying. It logs when the admin has switched relaying off.
+Without those options the command keeps running. Every minute it reads the finalized chain. When a new epoch has started, it signs for the finished epoch's inputs, calculates the weights, maps the hotkeys to UIDs from its own chain read and commits them. Hotkeys that left the subnet give their weight to the owner. It commits once per epoch, also after a restart, because it compares the chain's record of its last weight update with the epoch block. It logs when the admin has switched relaying off. After an error it logs the reason and tries again a minute later.
+
+SN727 has commit-reveal switched on. The SDK commits the weights, and the chain reveals them an epoch later.
+
+### Keep it running
+
+Bittensor ignores a validator's weights once it has not set any for the subnet's `activity_cutoff`, 5,000 blocks or about 17 hours on SN727. If no validator has current weights, the chain shares the emission by stake instead: every staked hotkey gets a little alpha each epoch, and no miner is paid for its work. Check `last_update` of your UID in `GET /api/v1/subnet` if miners report this.
 
 Run it under a process manager. For example, with systemd:
 
 ```ini
 [Service]
 User=validator
-ExecStart=/path/to/validator/.venv/bin/confluxia-validator --wallet validator --hotkey default
+WorkingDirectory=/path/to/validator
+ExecStart=/path/to/validator/.venv/bin/confluxia-validator
 Restart=always
 RestartSec=30
 
@@ -48,20 +61,27 @@ RestartSec=30
 WantedBy=multi-user.target
 ```
 
-## Wallet settings
+## Settings
 
-Set `CONFLUXIA_WALLET` (the wallet, or coldkey, name), `CONFLUXIA_HOTKEY` and optionally `CONFLUXIA_WALLET_PATH` in the environment or in `.env` in the directory where you run the command. They become the defaults of `--wallet`, `--hotkey` and `--wallet-path`, and an option on the command line still wins. Use names only, never keys. Without them the validator uses wallet `validator` and hotkey `default`.
+The validator reads these from the environment, or from `.env` in the directory where you run it. See [.env.example](.env.example). An option on the command line wins over a setting.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `CONFLUXIA_WALLET` | `validator` | Wallet (coldkey) name, the default of `--wallet` |
+| `CONFLUXIA_HOTKEY` | `default` | Hotkey name, the default of `--hotkey` |
+| `CONFLUXIA_WALLET_PATH` | `~/.bittensor/wallets` | The default of `--wallet-path` |
+| `CONFLUXIA_CHAIN_ID` | `945` | `945` is testnet, `964` is mainnet |
+| `CONFLUXIA_NETUID` | `727` | The subnet |
+| `CONFLUXIA_API_URL` | `https://app.confluxia.io` | The Confluxia backend. Signed requests name it as their audience, so it must match the backend's `AUTH_AUDIENCE`. |
+
+Use names only for the wallet and hotkey, never keys or paths. For example:
 
 ```
 CONFLUXIA_WALLET=confluxia-test
 CONFLUXIA_HOTKEY=validator
 ```
 
-With these set, `confluxia-validator` needs no options. It runs until you stop it. About once a minute it checks the chain, and when a new epoch has started it calculates the weights of the epoch that just ended and commits them. That happens once per epoch, also after a restart.
-
-## Network settings
-
-Set `CONFLUXIA_CHAIN_ID` and `CONFLUXIA_NETUID` in the environment or in `.env` in the directory where you run the command. See [.env.example](.env.example). They default to `945` and `727`. Chain `964` selects Bittensor mainnet.
+With these set, `confluxia-validator` needs no options.
 
 ## Development
 
